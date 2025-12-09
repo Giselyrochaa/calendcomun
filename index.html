@@ -109,7 +109,7 @@
                 <div class="w-8 h-8 bg-white rounded flex items-center justify-center text-blue-900 font-bold shadow-sm">AE</div>
                 <div>
                     <h1 class="text-lg font-bold leading-none">Assessoria de Comunicação Evereste</h1>
-                    <p class="text-xs text-blue-200 mt-1">Sistema de Gestão Integrada (Modo Local)</p>
+                    <p class="text-xs text-blue-200 mt-1">Sistema de Gestão Integrada</p>
                 </div>
             </div>
 
@@ -139,7 +139,7 @@
     <!-- Main Content -->
     <main id="app-content" class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         <div id="loading" class="text-center py-20 text-gray-500">
-            <p class="animate-pulse">Carregando sistema...</p>
+            <p class="animate-pulse">Conectando ao sistema unificado...</p>
         </div>
     </main>
 
@@ -150,15 +150,17 @@
     </footer>
     
     <!-- Status Indicator -->
-    <div id="connection-status" class="fixed bottom-2 right-2 text-[10px] text-green-600 no-print bg-green-50 border border-green-200 px-2 py-1 rounded shadow">
-        Armazenamento Local (Ativo)
+    <div id="connection-status" class="fixed bottom-2 right-2 text-[10px] text-gray-400 no-print opacity-50 hover:opacity-100 transition-opacity bg-white px-2 py-1 rounded shadow border">
+        Inicializando...
     </div>
 
-    <!-- SCRIPT SIMPLIFICADO (SEM FIREBASE) -->
-    <script>
+    <!-- SCRIPT UNIFICADO (FIREBASE) -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.13.1/firebase-app.js";
+        import { getFirestore, collection, onSnapshot, addDoc, updateDoc, deleteDoc, doc, setDoc } from "https://www.gstatic.com/firebasejs/10.13.1/firebase-firestore.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.13.1/firebase-auth.js";
+
         // --- CONSTANTES ---
-        const DB_KEY = 'evereste_gestao_2026_db';
-        
         const MONTHS_DATA = [
             { id: 0, name: 'Janeiro', color: 'border-l-4 border-gray-200' },
             { id: 1, name: 'Fevereiro', color: 'border-l-4 border-purple-400' },
@@ -181,6 +183,10 @@
         const ORIGIN_OPTIONS = ['Interno', 'Externo', 'Misto'];
         const RESPONSIBLE_OPTIONS = ['Vera Nascimento', 'Gisely Rocha'];
 
+        // --- CONFIGURAÇÃO FIREBASE ---
+        const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app';
+
         // --- ESTADO GLOBAL ---
         window.state = {
             view: 'dashboard',
@@ -192,38 +198,9 @@
             holidays: [{ id: 'init', month: 0, day: '01', name: 'Confraternização Universal' }]
         };
 
-        // --- SISTEMA DE ARMAZENAMENTO (LOCAL STORAGE) ---
-        function loadData() {
-            const raw = localStorage.getItem(DB_KEY);
-            if (raw) {
-                try {
-                    const parsed = JSON.parse(raw);
-                    window.state.activities = parsed.activities || [];
-                    window.state.crises = parsed.crises || [];
-                    window.state.notifications = parsed.notifications || [];
-                    window.state.monthlyReports = parsed.monthlyReports || {};
-                    // Mescla feriados salvos com padrão se necessário, ou usa salvos
-                    if(parsed.holidays && parsed.holidays.length) window.state.holidays = parsed.holidays;
-                } catch (e) {
-                    console.error("Erro ao carregar dados locais", e);
-                }
-            }
-            renderApp();
-        }
+        let db, auth;
 
-        function saveData() {
-            const dataToSave = {
-                activities: window.state.activities,
-                crises: window.state.crises,
-                notifications: window.state.notifications,
-                monthlyReports: window.state.monthlyReports,
-                holidays: window.state.holidays
-            };
-            localStorage.setItem(DB_KEY, JSON.stringify(dataToSave));
-            renderApp();
-        }
-
-        // --- FUNÇÕES GLOBAIS DE INTERFACE ---
+        // --- FUNÇÕES DE INTERFACE ---
         window.changeView = (viewName) => {
             window.state.view = viewName;
             renderApp();
@@ -240,12 +217,15 @@
         };
 
         window.handleSave = () => {
-            saveData();
-            // Feedback visual rápido
             const btn = event.target.closest('button');
             const originalText = btn.innerHTML;
-            btn.innerHTML = '<i data-lucide="check"></i> Salvo!';
-            setTimeout(() => { btn.innerHTML = originalText; lucide.createIcons(); }, 1500);
+            btn.innerHTML = '<i data-lucide="cloud-check"></i> Sincronizado!';
+            btn.classList.add('bg-green-700');
+            setTimeout(() => { 
+                btn.innerHTML = originalText; 
+                btn.classList.remove('bg-green-700');
+                if(typeof lucide !== 'undefined') lucide.createIcons(); 
+            }, 2000);
         };
         
         window.exportPDF = () => setTimeout(() => window.print(), 100);
@@ -266,117 +246,81 @@
             if(modal) modal.classList.add('hidden');
         };
 
-        // --- CRUD LOCAL (Simplificado) ---
-
-        // Atividades
-        window.addActivity = () => {
-            const newAct = {
-                id: Date.now().toString(),
+        // --- CRUD UNIFICADO (FIREBASE) ---
+        window.addActivity = async () => {
+            const data = {
                 month: window.state.selectedMonth,
                 type: 'Evento Interno', eventName: '', audience: 'Interno', link: '',
                 date: '', time: '', postName: '', postOccurrence: '', postAction: '',
                 satisfaction: '', status: 'Planejado',
                 createdAt: new Date().toISOString()
             };
-            window.state.activities.push(newAct);
-            saveData();
+            try { await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'activities'), data); } 
+            catch (e) { console.error("Erro addActivity:", e); }
         };
         
-        window.updateUnifiedActivity = (id, field, value) => {
-            const item = window.state.activities.find(a => a.id === id);
-            if (item) {
-                item[field] = value;
-                saveData(); // Salva a cada alteração
-            }
+        window.updateUnifiedActivity = async (id, field, value) => {
+            try { await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'activities', id), { [field]: value }); } 
+            catch (e) { console.error("Erro updateActivity:", e); }
         };
         
-        window.requestDeleteActivity = (id) => window.openConfirmModal("Excluir esta ação?", () => {
-            window.state.activities = window.state.activities.filter(a => a.id !== id);
-            saveData();
+        window.requestDeleteActivity = (id) => window.openConfirmModal("Excluir esta ação para todos?", async () => {
+            try { await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'activities', id)); } 
+            catch (e) { console.error("Erro deleteActivity:", e); }
         });
 
-        // Crises
-        window.addCrisis = () => {
-            const newCrisis = {
-                id: Date.now().toString(),
+        window.addCrisis = async () => {
+            const data = {
                 date: new Date().toISOString().split('T')[0],
                 riskLevel: 'Sem relevância crítica', origin: 'Interno', sector: 'Comunicação', responsible: 'Vera Nascimento',
                 correctiveAction: '', risks: '', learning: '', improvement: '',
                 createdAt: new Date().toISOString()
             };
-            window.state.crises.push(newCrisis);
-            saveData();
+            await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'crises'), data);
         };
         
-        window.updateUnifiedCrisis = (id, field, value) => {
-            const item = window.state.crises.find(c => c.id === id);
-            if (item) {
-                item[field] = value;
-                saveData();
-            }
+        window.updateUnifiedCrisis = async (id, field, value) => {
+            await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'crises', id), { [field]: value });
         };
         
-        window.requestDeleteCrisis = (id) => window.openConfirmModal("Excluir este registro?", () => {
-            window.state.crises = window.state.crises.filter(c => c.id !== id);
-            saveData();
+        window.requestDeleteCrisis = (id) => window.openConfirmModal("Excluir este registro de risco?", async () => {
+            await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'crises', id));
         });
 
-        // Notificações
-        window.addNotification = () => {
+        window.addNotification = async () => {
             const input = document.getElementById('new-notification');
             if(input && input.value.trim()) {
-                window.state.notifications.unshift({
-                    id: Date.now().toString(),
-                    text: input.value, 
-                    timestamp: new Date().toISOString()
-                });
-                saveData();
+                const data = { text: input.value, timestamp: new Date().toISOString() };
+                await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'notifications'), data);
                 input.value = '';
             }
         };
         
-        window.deleteNotification = (id) => {
-            window.state.notifications = window.state.notifications.filter(n => n.id !== id);
-            saveData();
+        window.deleteNotification = async (id) => {
+            await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'notifications', id));
         };
 
-        // Feriados
-        window.addHoliday = () => {
+        window.addHoliday = async () => {
             const dayInput = document.getElementById('holiday-day');
             const nameInput = document.getElementById('holiday-name');
             if (dayInput && nameInput && dayInput.value && nameInput.value) {
-                window.state.holidays.push({
-                    id: Date.now().toString(),
-                    month: window.state.selectedMonth,
-                    day: dayInput.value,
-                    name: nameInput.value
-                });
-                saveData();
+                const data = { month: window.state.selectedMonth, day: dayInput.value, name: nameInput.value };
+                await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'holidays'), data);
             }
         };
         
-        window.removeHoliday = (id) => window.openConfirmModal("Apagar data?", () => {
-            window.state.holidays = window.state.holidays.filter(h => h.id !== id);
-            saveData();
+        window.removeHoliday = (id) => window.openConfirmModal("Apagar data?", async () => {
+            await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'holidays', id));
         });
 
-        // Relatórios
-        window.updateUnifiedReport = (monthId, field, value) => {
-            if (!window.state.monthlyReports[monthId]) {
-                window.state.monthlyReports[monthId] = {};
-            }
-            window.state.monthlyReports[monthId][field] = value;
-            saveData();
+        window.updateUnifiedReport = async (monthId, field, value) => {
+            await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'reports', monthId.toString()), { [field]: value }, { merge: true });
         };
         
-        window.requestClearReport = () => window.openConfirmModal("Limpar relatório?", () => {
-            if (window.state.monthlyReports[window.state.selectedMonth]) {
-                window.state.monthlyReports[window.state.selectedMonth] = { explanation: '', highlights: '', suggestions: '' };
-                saveData();
-            }
+        window.requestClearReport = () => window.openConfirmModal("Limpar relatório?", async () => {
+            await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'reports', window.state.selectedMonth.toString()), { explanation: '', highlights: '', suggestions: '' });
         });
 
-        // Funções Auto
         window.generateAutoText = () => {
             const monthActs = window.state.activities.filter(a => a.month === window.state.selectedMonth);
             const total = monthActs.length;
@@ -394,13 +338,11 @@
             window.updateUnifiedReport(window.state.selectedMonth, 'highlights', text);
         };
 
-        // --- RENDERIZAÇÃO E HTML ---
-
+        // --- RENDERIZAÇÃO ---
         function renderApp() {
             const content = document.getElementById('app-content');
             if(!content) return;
 
-            // Atualiza botões do menu
             document.querySelectorAll('.nav-btn').forEach(btn => {
                 if (btn.dataset.view === window.state.view) {
                     btn.className = 'nav-btn nav-btn-active px-4 py-2 rounded-md text-sm font-medium transition-all';
@@ -440,8 +382,7 @@
             attachInputListeners();
         }
 
-        // --- TEMPLATES ---
-        
+        // --- TEMPLATES HTML ---
         function getDashboardHTML() {
             const activities = window.state.activities || [];
             const completedActs = activities.filter(a => a.status === 'Concluído');
@@ -468,8 +409,8 @@
 
             return `
                 <div class="space-y-8 animate-fadeIn">
-                    <div class="bg-white p-6 rounded-lg shadow-sm ${month.color}"><div class="flex justify-between items-center"><h2 class="text-2xl font-bold text-gray-800 uppercase">${month.name}</h2><div class="flex gap-2 no-print"><button onclick="window.handleSave()" class="flex items-center gap-2 px-4 py-2 bg-green-600 text-white rounded hover:bg-green-700 font-medium"><i data-lucide="save" size="16"></i> Salvar</button><button onclick="window.exportPDF()" class="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 font-medium"><i data-lucide="printer" size="16"></i> Exportar PDF</button></div></div><div class="mt-6 pt-4 border-t border-gray-100"><div class="flex flex-col md:flex-row justify-between items-start md:items-center mb-2 gap-2"><h4 class="text-xs font-bold text-gray-500 uppercase">Datas Comemorativas</h4><div class="flex gap-2 no-print bg-gray-50 p-1 rounded items-center"><input type="text" id="holiday-day" placeholder="Dia" class="w-16 border border-gray-300 rounded px-2 py-1 text-xs"><input type="text" id="holiday-name" placeholder="Evento" class="w-32 border border-gray-300 rounded px-2 py-1 text-xs"><button onclick="window.addHoliday()" class="bg-blue-600 text-white px-3 py-1 rounded text-xs font-bold hover:bg-blue-700">Adicionar</button></div></div><div class="flex flex-wrap gap-2">${monthHolidays.map(h => `<div class="flex items-center gap-2 px-3 py-1 bg-blue-50 text-blue-800 text-xs rounded-full border border-blue-100"><span class="font-bold">${h.day}</span> - ${h.name}<button onclick="window.removeHoliday('${h.id}')" class="text-red-400 hover:text-red-600 ml-1 no-print"><i data-lucide="x" size="12"></i></button></div>`).join('')}</div></div></div>
-                    <div class="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden"><div class="flex justify-between items-center p-4 border-b bg-gray-50"><h3 class="font-bold text-gray-700 flex items-center gap-2"><i data-lucide="file-text" class="text-blue-600"></i> Cronograma</h3><button onclick="window.addActivity()" class="flex items-center gap-1 text-sm bg-blue-600 text-white px-3 py-1.5 rounded hover:bg-blue-700 no-print"><i data-lucide="plus" size="14"></i> Adicionar Ação</button></div><div class="overflow-x-auto custom-scrollbar"><table class="w-full text-sm text-left whitespace-nowrap"><thead class="bg-gray-100 text-gray-700 font-semibold uppercase text-xs"><tr><th class="px-4 py-3 min-w-[140px]">Tipo</th><th class="px-4 py-3 min-w-[200px]">Nome</th><th class="px-4 py-3 min-w-[120px]">Público</th><th class="px-4 py-3 min-w-[120px]">Data/Hora</th><th class="px-4 py-3 min-w-[120px]">Link</th><th class="px-4 py-3 min-w-[150px]">Ocorrência</th><th class="px-4 py-3 min-w-[150px]">Tomada</th><th class="px-4 py-3 min-w-[120px]">Satisfação</th><th class="px-4 py-3 min-w-[100px]">Status</th><th class="px-4 py-3 w-[50px] no-print">Ações</th></tr></thead><tbody class="divide-y divide-gray-100">${monthActs.map(act => { const st = getStatusColor(act.status); const satisfactionWidth = act.satisfaction ? Math.min(act.satisfaction, 100) : 0; return `<tr class="hover:bg-gray-50 align-top"><td class="px-4 py-3"><select onchange="window.updateUnifiedActivity('${act.id}', 'type', this.value)" class="w-full border rounded text-xs p-1.5 ${getTypeColor(act.type)} font-bold">${EVENT_TYPES.map(opt => `<option ${act.type === opt ? 'selected' : ''}>${opt}</option>`).join('')}</select></td><td class="px-4 py-3"><input type="text" value="${act.eventName || ''}" data-id="${act.id}" data-field="eventName" class="act-input w-full bg-white border border-gray-300 rounded text-xs p-1.5 font-medium"></td><td class="px-4 py-3"><select onchange="window.updateUnifiedActivity('${act.id}', 'audience', this.value)" class="w-full bg-white border border-gray-300 rounded text-xs p-1.5">${AUDIENCE_OPTIONS.map(opt => `<option ${act.audience === opt ? 'selected' : ''}>${opt}</option>`).join('')}</select></td><td class="px-4 py-3"><div class="flex flex-col gap-1"><input type="date" value="${act.date || ''}" data-id="${act.id}" data-field="date" class="act-input w-full border border-gray-300 rounded text-xs p-1"><input type="time" value="${act.time || ''}" data-id="${act.id}" data-field="time" class="act-input w-full border border-gray-300 rounded text-xs p-1"></div></td><td class="px-4 py-3"><input type="text" value="${act.link || ''}" data-id="${act.id}" data-field="link" class="act-input w-full border border-gray-300 rounded text-xs p-1.5 text-blue-600"></td><td class="px-4 py-3"><div class="flex flex-col gap-1"><input type="text" value="${act.postName || ''}" data-id="${act.id}" data-field="postName" placeholder="Resp." class="act-input w-full border border-gray-200 rounded text-[10px] p-1 bg-gray-50"><textarea data-id="${act.id}" data-field="postOccurrence" class="act-input w-full border border-gray-300 rounded p-1 text-xs h-12 resize-none">${act.postOccurrence || ''}</textarea></div></td><td class="px-4 py-3"><textarea data-id="${act.id}" data-field="postAction" class="act-input w-full border border-gray-300 rounded p-1 text-xs h-16 resize-none bg-yellow-50">${act.postAction || ''}</textarea></td><td class="px-4 py-3"><div class="flex items-center gap-1 mb-1"><input type="number" value="${act.satisfaction || ''}" data-id="${act.id}" data-field="satisfaction" class="act-input w-12 border border-gray-300 rounded text-xs p-1 text-center font-bold" min="0" max="100"><span class="text-xs text-gray-500">%</span></div><div class="w-full bg-gray-200 rounded-full h-1.5"><div class="bg-green-500 h-1.5 rounded-full" style="width: ${satisfactionWidth}%"></div></div></td><td class="px-4 py-3"><select onchange="window.updateUnifiedActivity('${act.id}', 'status', this.value)" class="w-full text-xs font-bold rounded p-1.5 cursor-pointer border-none" style="background-color: ${st.bg}; color: ${st.txt}">${['Planejado','Em Execução','Concluído','Cancelado'].map(s => `<option ${act.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select></td><td class="px-4 py-3 text-center no-print"><button onclick="window.requestDeleteActivity('${act.id}')" class="text-gray-400 hover:text-red-600 p-1"><i data-lucide="trash-2" size="16"></i></button></td></tr>` }).join('')}</tbody></table></div></div>
+                    <div class="bg-white p-6 rounded-lg shadow-sm ${month.color}"><div class="flex justify-between items-center"><h2 class="text-2xl font-bold text-gray-800 uppercase">${month.name}</h2><div class="flex gap-2 no-print"><button onclick="window.handleSave()" class="flex items-center gap-2 px-4 py-2 bg-green-600 text-white rounded hover:bg-green-700 font-medium"><i data-lucide="cloud-upload" size="16"></i> Salvar / Sincronizar</button><button onclick="window.exportPDF()" class="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 font-medium"><i data-lucide="printer" size="16"></i> Exportar PDF</button></div></div><div class="mt-6 pt-4 border-t border-gray-100"><div class="flex flex-col md:flex-row justify-between items-start md:items-center mb-2 gap-2"><h4 class="text-xs font-bold text-gray-500 uppercase">Datas Comemorativas</h4><div class="flex gap-2 no-print bg-gray-50 p-1 rounded items-center"><input type="text" id="holiday-day" placeholder="Dia" class="w-16 border border-gray-300 rounded px-2 py-1 text-xs"><input type="text" id="holiday-name" placeholder="Evento" class="w-32 border border-gray-300 rounded px-2 py-1 text-xs"><button onclick="window.addHoliday()" class="bg-blue-600 text-white px-3 py-1 rounded text-xs font-bold hover:bg-blue-700">Adicionar</button></div></div><div class="flex flex-wrap gap-2">${monthHolidays.map(h => `<div class="flex items-center gap-2 px-3 py-1 bg-blue-50 text-blue-800 text-xs rounded-full border border-blue-100"><span class="font-bold">${h.day}</span> - ${h.name}<button onclick="window.removeHoliday('${h.id}')" class="text-red-400 hover:text-red-600 ml-1 no-print"><i data-lucide="x" size="12"></i></button></div>`).join('')}</div></div></div>
+                    <div class="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden"><div class="flex justify-between items-center p-4 border-b bg-gray-50"><h3 class="font-bold text-gray-700 flex items-center gap-2"><i data-lucide="file-text" class="text-blue-600"></i> Cronograma</h3><button onclick="window.addActivity()" class="flex items-center gap-1 text-sm bg-blue-600 text-white px-3 py-1.5 rounded hover:bg-blue-700 no-print"><i data-lucide="plus" size="14"></i> Adicionar Ação</button></div><div class="overflow-x-auto custom-scrollbar"><table class="w-full text-sm text-left whitespace-nowrap"><thead class="bg-gray-100 text-gray-700 font-semibold uppercase text-xs"><tr><th class="px-4 py-3 min-w-[140px]">Tipo</th><th class="px-4 py-3 min-w-[200px]">Nome</th><th class="px-4 py-3 min-w-[120px]">Público</th><th class="px-4 py-3 min-w-[170px]">Data/Hora</th><th class="px-4 py-3 min-w-[120px]">Link</th><th class="px-4 py-3 min-w-[150px]">Ocorrência</th><th class="px-4 py-3 min-w-[150px]">Tomada</th><th class="px-4 py-3 min-w-[120px]">Satisfação</th><th class="px-4 py-3 min-w-[100px]">Status</th><th class="px-4 py-3 w-[50px] no-print">Ações</th></tr></thead><tbody class="divide-y divide-gray-100">${monthActs.map(act => { const st = getStatusColor(act.status); const satisfactionWidth = act.satisfaction ? Math.min(act.satisfaction, 100) : 0; return `<tr class="hover:bg-gray-50 align-top"><td class="px-4 py-3"><select onchange="window.updateUnifiedActivity('${act.id}', 'type', this.value)" class="w-full border rounded text-xs p-1.5 ${getTypeColor(act.type)} font-bold">${EVENT_TYPES.map(opt => `<option ${act.type === opt ? 'selected' : ''}>${opt}</option>`).join('')}</select></td><td class="px-4 py-3"><input type="text" value="${act.eventName || ''}" data-id="${act.id}" data-field="eventName" class="act-input w-full bg-white border border-gray-300 rounded text-xs p-1.5 font-medium"></td><td class="px-4 py-3"><select onchange="window.updateUnifiedActivity('${act.id}', 'audience', this.value)" class="w-full bg-white border border-gray-300 rounded text-xs p-1.5">${AUDIENCE_OPTIONS.map(opt => `<option ${act.audience === opt ? 'selected' : ''}>${opt}</option>`).join('')}</select></td><td class="px-4 py-3"><div class="flex flex-col gap-1"><input type="date" value="${act.date || ''}" min="2026-01-01" max="2026-12-31" data-id="${act.id}" data-field="date" class="act-input w-full border border-gray-300 rounded text-sm p-1"><input type="time" value="${act.time || ''}" data-id="${act.id}" data-field="time" class="act-input w-full border border-gray-300 rounded text-sm p-1"></div></td><td class="px-4 py-3"><input type="text" value="${act.link || ''}" data-id="${act.id}" data-field="link" class="act-input w-full border border-gray-300 rounded text-xs p-1.5 text-blue-600"></td><td class="px-4 py-3"><div class="flex flex-col gap-1"><input type="text" value="${act.postName || ''}" data-id="${act.id}" data-field="postName" placeholder="Resp." class="act-input w-full border border-gray-200 rounded text-[10px] p-1 bg-gray-50"><textarea data-id="${act.id}" data-field="postOccurrence" class="act-input w-full border border-gray-300 rounded p-1 text-xs h-12 resize-none">${act.postOccurrence || ''}</textarea></div></td><td class="px-4 py-3"><textarea data-id="${act.id}" data-field="postAction" class="act-input w-full border border-gray-300 rounded p-1 text-xs h-16 resize-none bg-yellow-50">${act.postAction || ''}</textarea></td><td class="px-4 py-3"><div class="flex items-center gap-1 mb-1"><input type="number" value="${act.satisfaction || ''}" data-id="${act.id}" data-field="satisfaction" class="act-input w-12 border border-gray-300 rounded text-xs p-1 text-center font-bold" min="0" max="100"><span class="text-xs text-gray-500">%</span></div><div class="w-full bg-gray-200 rounded-full h-1.5"><div class="bg-green-500 h-1.5 rounded-full" style="width: ${satisfactionWidth}%"></div></div></td><td class="px-4 py-3"><select onchange="window.updateUnifiedActivity('${act.id}', 'status', this.value)" class="w-full text-xs font-bold rounded p-1.5 cursor-pointer border-none" style="background-color: ${st.bg}; color: ${st.txt}">${['Planejado','Em Execução','Concluído','Cancelado'].map(s => `<option ${act.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select></td><td class="px-4 py-3 text-center no-print"><button onclick="window.requestDeleteActivity('${act.id}')" class="text-gray-400 hover:text-red-600 p-1"><i data-lucide="trash-2" size="16"></i></button></td></tr>` }).join('')}</tbody></table></div></div>
                 </div>
             `;
         }
@@ -496,7 +437,7 @@
             const getRiskColor = (l) => l.includes('Grave')||l.includes('Extrema')?'text-red-600':l.includes('Moderada')?'text-orange-600':'text-gray-700';
             return `
                 <div class="space-y-6 animate-fadeIn">
-                    <div class="bg-red-50 p-6 rounded-lg border border-red-100 flex flex-col md:flex-row justify-between items-start gap-4"><div><h2 class="text-2xl font-bold text-red-800 mb-2 flex items-center gap-2"><i data-lucide="shield-alert"></i> Gestão de Riscos</h2><p class="text-red-700 text-sm max-w-2xl">Classificação de riscos e preenchimento manual.</p></div><div class="flex gap-2 no-print w-full md:w-auto"><button onclick="window.handleSave()" class="flex-1 md:flex-none flex items-center justify-center gap-2 px-4 py-2 bg-green-600 text-white rounded hover:bg-green-700"><i data-lucide="save" size="16"></i> Salvar</button><button onclick="window.exportPDF()" class="flex-1 md:flex-none flex items-center justify-center gap-2 px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700"><i data-lucide="printer" size="16"></i> Exportar PDF</button></div></div>
+                    <div class="bg-red-50 p-6 rounded-lg border border-red-100 flex flex-col md:flex-row justify-between items-start gap-4"><div><h2 class="text-2xl font-bold text-red-800 mb-2 flex items-center gap-2"><i data-lucide="shield-alert"></i> Gestão de Riscos</h2><p class="text-red-700 text-sm max-w-2xl">Classificação de riscos e preenchimento manual.</p></div><div class="flex gap-2 no-print w-full md:w-auto"><button onclick="window.handleSave()" class="flex-1 md:flex-none flex items-center justify-center gap-2 px-4 py-2 bg-green-600 text-white rounded hover:bg-green-700"><i data-lucide="cloud-upload" size="16"></i> Salvar / Sincronizar</button><button onclick="window.exportPDF()" class="flex-1 md:flex-none flex items-center justify-center gap-2 px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700"><i data-lucide="printer" size="16"></i> Exportar PDF</button></div></div>
                     <button onclick="window.addCrisis()" class="w-full py-4 border-2 border-dashed border-red-300 rounded-lg text-red-600 hover:bg-red-50 hover:border-red-400 transition-colors font-bold uppercase tracking-wide no-print flex items-center justify-center gap-2"><i data-lucide="plus" size="20"></i> Registrar Novo Risco ou Ocorrência</button>
                     <div class="grid gap-6">
                         ${crises.map((item, index) => `<div class="bg-white p-6 rounded-lg shadow-sm border border-gray-200 relative print-break-inside-avoid"><div class="absolute top-4 right-4 no-print"><button onclick="window.requestDeleteCrisis('${item.id}')" class="flex items-center gap-1 text-gray-400 hover:text-red-600 bg-white border border-gray-200 hover:border-red-200 rounded px-2 py-1 text-xs font-bold"><i data-lucide="trash-2" size="14"></i> Apagar</button></div><h3 class="font-bold text-gray-800 mb-4 border-b pb-2 flex items-center gap-2"><span class="bg-gray-100 text-gray-600 px-2 py-0.5 rounded text-xs">#${index + 1}</span> Ocorrência de Setor</h3><div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-4 bg-gray-50 p-4 rounded-md border border-gray-100"><div><label class="block text-xs font-bold text-gray-500 mb-1">Nível de Risco</label><select onchange="window.updateUnifiedCrisis('${item.id}', 'riskLevel', this.value)" class="w-full border rounded p-2 text-sm font-bold ${getRiskColor(item.riskLevel)}">${RISK_LEVELS.map(r => `<option ${item.riskLevel === r ? 'selected' : ''}>${r}</option>`).join('')}</select></div><div><label class="block text-xs font-bold text-gray-500 mb-1">Origem</label><select onchange="window.updateUnifiedCrisis('${item.id}', 'origin', this.value)" class="w-full border border-gray-300 rounded p-2 text-sm">${ORIGIN_OPTIONS.map(o => `<option ${item.origin === o ? 'selected' : ''}>${o}</option>`).join('')}</select></div><div><label class="block text-xs font-bold text-gray-500 mb-1">Setor</label><select onchange="window.updateUnifiedCrisis('${item.id}', 'sector', this.value)" class="w-full border border-gray-300 rounded p-2 text-sm">${CRISIS_SECTOR_OPTIONS.map(s => `<option ${item.sector === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div><div><label class="block text-xs font-bold text-gray-500 mb-1">Responsável</label><select onchange="window.updateUnifiedCrisis('${item.id}', 'responsible', this.value)" class="w-full border border-gray-300 rounded p-2 text-sm">${RESPONSIBLE_OPTIONS.map(r => `<option ${item.responsible === r ? 'selected' : ''}>${r}</option>`).join('')}</select></div></div><div class="mb-4"><label class="block text-xs font-bold text-gray-500 mb-1 uppercase text-red-600 flex items-center gap-1"><i data-lucide="alert-triangle" size="12"></i> Plano de Ação Corretiva</label><textarea data-cid="${item.id}" data-cfield="correctiveAction" class="crisis-input w-full border border-red-100 bg-white rounded p-3 text-sm focus:ring-red-500 min-h-[80px]" placeholder="Descreva ação tomada...">${item.correctiveAction}</textarea></div><div class="grid grid-cols-1 md:grid-cols-3 gap-4"><div class="bg-gray-50 p-3 rounded border border-gray-100"><label class="block text-xs font-bold text-gray-600 mb-1">Impactos / Riscos</label><textarea data-cid="${item.id}" data-cfield="risks" class="crisis-input w-full bg-white border border-gray-200 rounded p-2 text-xs h-24 resize-none">${item.risks}</textarea></div><div class="bg-blue-50 p-3 rounded border border-blue-100"><label class="block text-xs font-bold text-blue-800 mb-1">Aprendizados</label><textarea data-cid="${item.id}" data-cfield="learning" class="crisis-input w-full bg-white border border-blue-200 rounded p-2 text-xs h-24 resize-none">${item.learning}</textarea></div><div class="bg-green-50 p-3 rounded border border-green-100"><label class="block text-xs font-bold text-green-800 mb-1">Melhoria Futura</label><textarea data-cid="${item.id}" data-cfield="improvement" class="crisis-input w-full bg-white border border-green-200 rounded p-2 text-xs h-24 resize-none">${item.improvement}</textarea></div></div></div>`).join('')}${crises.length === 0 ? `<div class="text-center py-12 bg-white rounded-lg border border-dashed border-gray-300"><i data-lucide="shield-check" class="mx-auto h-12 w-12 text-gray-300 mb-3"></i><p class="text-gray-500 font-medium">Nenhum risco ou ocorrência registrada.</p></div>` : ''}
@@ -519,7 +460,7 @@
 
             return `
                 <div class="space-y-8 animate-fadeIn max-w-5xl mx-auto">
-                    <div class="flex flex-col md:flex-row justify-between items-start md:items-center border-b pb-4 gap-4"><div><h2 class="text-2xl font-bold text-gray-800">Relatório de Desempenho e Metas</h2><p class="text-gray-500">Mês de Referência: <span class="font-bold text-blue-600">${MONTHS_DATA[window.state.selectedMonth].name}</span></p></div><div class="flex gap-2 no-print w-full md:w-auto flex-wrap"><button onclick="window.exportPDF()" class="flex-1 md:flex-none flex items-center justify-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded hover:bg-indigo-700 font-bold"><i data-lucide="file-check-2" size="16"></i> Exportar para Alta Gestão</button><button onclick="window.requestClearReport()" class="flex-1 md:flex-none flex items-center justify-center gap-2 px-4 py-2 bg-red-100 text-red-700 border border-red-200 rounded hover:bg-red-200"><i data-lucide="eraser" size="16"></i> Apagar</button><button onclick="window.handleSave()" class="flex-1 md:flex-none flex items-center justify-center gap-2 px-4 py-2 bg-green-600 text-white rounded hover:bg-green-700"><i data-lucide="save" size="16"></i> Salvar</button></div></div>
+                    <div class="flex flex-col md:flex-row justify-between items-start md:items-center border-b pb-4 gap-4"><div><h2 class="text-2xl font-bold text-gray-800">Relatório de Desempenho e Metas</h2><p class="text-gray-500">Mês de Referência: <span class="font-bold text-blue-600">${MONTHS_DATA[window.state.selectedMonth].name}</span></p></div><div class="flex gap-2 no-print w-full md:w-auto flex-wrap"><button onclick="window.exportPDF()" class="flex-1 md:flex-none flex items-center justify-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded hover:bg-indigo-700 font-bold"><i data-lucide="file-check-2" size="16"></i> Exportar para Alta Gestão</button><button onclick="window.requestClearReport()" class="flex-1 md:flex-none flex items-center justify-center gap-2 px-4 py-2 bg-red-100 text-red-700 border border-red-200 rounded hover:bg-red-200"><i data-lucide="eraser" size="16"></i> Apagar</button><button onclick="window.handleSave()" class="flex-1 md:flex-none flex items-center justify-center gap-2 px-4 py-2 bg-green-600 text-white rounded hover:bg-green-700"><i data-lucide="cloud-upload" size="16"></i> Salvar / Sincronizar</button></div></div>
                     <div class="bg-white p-6 rounded-lg border border-gray-200 shadow-sm"><h3 class="text-sm font-bold text-gray-500 uppercase mb-4 border-b pb-2">Metas Consolidadas do Mês</h3><div class="grid grid-cols-2 md:grid-cols-5 gap-4"><div class="p-4 bg-gray-50 rounded text-center"><div class="text-3xl font-bold text-gray-800">${total}</div><div class="text-xs font-bold text-gray-500 uppercase mt-1">Meta Mensal (Ações)</div></div><div class="p-4 bg-green-50 rounded text-center"><div class="text-3xl font-bold text-green-600">${completed}</div><div class="text-xs font-bold text-green-800 uppercase mt-1">Metas Atingidas</div></div><div class="p-4 bg-yellow-50 rounded text-center"><div class="text-3xl font-bold text-yellow-600">${missed}</div><div class="text-xs font-bold text-yellow-800 uppercase mt-1">Não Alcançadas</div></div><div class="p-4 bg-blue-50 rounded text-center"><div class="text-3xl font-bold text-blue-600">${internal}</div><div class="text-xs font-bold text-blue-800 uppercase mt-1">Eventos Internos</div></div><div class="p-4 bg-indigo-50 rounded text-center border border-indigo-100"><div class="text-3xl font-bold text-indigo-600">${avgMonthSat}%</div><div class="text-xs font-bold text-indigo-800 uppercase mt-1">Média Satisfação</div></div></div></div>
                     <div class="space-y-6"><div class="bg-white p-6 rounded shadow-sm border border-gray-200"><div class="flex justify-between items-center mb-2"><h3 class="font-bold text-gray-800 text-lg">1. Análise Direta</h3><button onclick="window.generateAutoText()" class="flex items-center gap-1 text-xs bg-blue-100 text-blue-700 px-3 py-1 rounded-full hover:bg-blue-200 font-bold no-print"><i data-lucide="wand-2" size="12"></i> Gerar Análise</button></div><textarea id="report-explanation" oninput="window.updateUnifiedReport('${window.state.selectedMonth}', 'explanation', this.value)" class="w-full border border-gray-300 rounded p-4 h-48 focus:ring-blue-500 resize-none leading-relaxed text-sm text-gray-700" placeholder="Escreva a análise da alta gestão...">${report.explanation || ''}</textarea></div><div class="bg-white p-6 rounded shadow-sm border border-gray-200"><div class="flex justify-between items-center mb-2"><h3 class="font-bold text-gray-800 text-lg">2. Pontos Altos</h3><button onclick="window.generateHighlights()" class="flex items-center gap-1 text-xs bg-green-100 text-green-700 px-3 py-1 rounded-full hover:bg-green-200 font-bold no-print"><i data-lucide="wand-2" size="12"></i> Gerar Destaques</button></div><textarea id="report-highlights" oninput="window.updateUnifiedReport('${window.state.selectedMonth}', 'highlights', this.value)" class="w-full border border-gray-300 rounded p-4 h-32 focus:ring-green-500 resize-none text-sm" placeholder="Liste resultados...">${report.highlights || ''}</textarea></div></div>
                 </div>
@@ -540,12 +481,64 @@
         }
 
         // --- INICIALIZAÇÃO ---
-        function initSystem() {
+        async function initSystem() {
             const dateEl = document.getElementById('print-date');
             if(dateEl) dateEl.innerText = new Date().toLocaleDateString();
-            
-            // Carrega dados locais
-            loadData();
+
+            const app = initializeApp(firebaseConfig);
+            auth = getAuth(app);
+            db = getFirestore(app);
+
+            try {
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+
+                onAuthStateChanged(auth, (user) => {
+                    if (user) {
+                        document.getElementById('connection-status').innerText = 'Online (Sincronizado)';
+                        setupRealtimeListeners();
+                    } else {
+                         document.getElementById('connection-status').innerText = 'Desconectado';
+                    }
+                });
+
+            } catch (error) {
+                console.error("Erro de conexão:", error);
+                document.getElementById('connection-status').innerText = 'Erro na Conexão';
+            }
+        }
+
+        function setupRealtimeListeners() {
+            onSnapshot(collection(db, 'artifacts', appId, 'public', 'data', 'activities'), (s) => { 
+                window.state.activities = s.docs.map(d => ({ id: d.id, ...d.data() })); 
+                renderApp(); 
+            });
+
+            onSnapshot(collection(db, 'artifacts', appId, 'public', 'data', 'crises'), (s) => { 
+                window.state.crises = s.docs.map(d => ({ id: d.id, ...d.data() })); 
+                renderApp(); 
+            });
+
+            onSnapshot(collection(db, 'artifacts', appId, 'public', 'data', 'notifications'), (s) => { 
+                window.state.notifications = s.docs.map(d => ({ id: d.id, ...d.data() })).sort((a,b)=>new Date(b.timestamp)-new Date(a.timestamp)); 
+                renderApp(); 
+            });
+
+            onSnapshot(collection(db, 'artifacts', appId, 'public', 'data', 'holidays'), (s) => { 
+                const h = s.docs.map(d => ({ id: d.id, ...d.data() })); 
+                if(h.length) window.state.holidays = h; 
+                renderApp(); 
+            });
+
+            onSnapshot(collection(db, 'artifacts', appId, 'public', 'data', 'reports'), (s) => { 
+                const r = {}; 
+                s.docs.forEach(d => r[d.id] = d.data()); 
+                window.state.monthlyReports = r; 
+                renderApp(); 
+            });
         }
 
         initSystem();
