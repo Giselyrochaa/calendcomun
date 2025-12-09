@@ -109,7 +109,7 @@
                 <div class="w-8 h-8 bg-white rounded flex items-center justify-center text-blue-900 font-bold shadow-sm">AE</div>
                 <div>
                     <h1 class="text-lg font-bold leading-none">Assessoria de Comunicação Evereste</h1>
-                    <p class="text-xs text-blue-200 mt-1">Sistema de Gestão Integrada</p>
+                    <p class="text-xs text-blue-200 mt-1">Sistema de Gestão Integrada (Modo Local)</p>
                 </div>
             </div>
 
@@ -139,7 +139,7 @@
     <!-- Main Content -->
     <main id="app-content" class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         <div id="loading" class="text-center py-20 text-gray-500">
-            <p class="animate-pulse">Carregando interface...</p>
+            <p class="animate-pulse">Carregando sistema...</p>
         </div>
     </main>
 
@@ -150,17 +150,15 @@
     </footer>
     
     <!-- Status Indicator -->
-    <div id="connection-status" class="fixed bottom-2 right-2 text-[10px] text-gray-400 no-print opacity-50 hover:opacity-100 transition-opacity bg-white px-2 py-1 rounded shadow border">
-        Inicializando...
+    <div id="connection-status" class="fixed bottom-2 right-2 text-[10px] text-green-600 no-print bg-green-50 border border-green-200 px-2 py-1 rounded shadow">
+        Armazenamento Local (Ativo)
     </div>
 
-    <!-- SCRIPT CORRIGIDO COM MODULOS FIREBASE ESTAVEIS -->
-    <script type="module">
-        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.13.1/firebase-app.js";
-        import { getFirestore, collection, onSnapshot, addDoc, updateDoc, deleteDoc, doc, setDoc, query } from "https://www.gstatic.com/firebasejs/10.13.1/firebase-firestore.js";
-        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.13.1/firebase-auth.js";
-
+    <!-- SCRIPT SIMPLIFICADO (SEM FIREBASE) -->
+    <script>
         // --- CONSTANTES ---
+        const DB_KEY = 'evereste_gestao_2026_db';
+        
         const MONTHS_DATA = [
             { id: 0, name: 'Janeiro', color: 'border-l-4 border-gray-200' },
             { id: 1, name: 'Fevereiro', color: 'border-l-4 border-purple-400' },
@@ -183,27 +181,49 @@
         const ORIGIN_OPTIONS = ['Interno', 'Externo', 'Misto'];
         const RESPONSIBLE_OPTIONS = ['Vera Nascimento', 'Gisely Rocha'];
 
-        // --- CONFIGURAÇÃO ---
-        const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
-        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app';
-
         // --- ESTADO GLOBAL ---
         window.state = {
             view: 'dashboard',
-            selectedMonth: 0,
-            mobileMenuOpen: false,
+            selectedMonth: new Date().getMonth(),
             activities: [],
             crises: [],
             notifications: [],
             monthlyReports: {},
-            holidays: [{ id: 'init', month: 0, day: '01', name: 'Confraternização Universal' }],
-            mode: 'loading'
+            holidays: [{ id: 'init', month: 0, day: '01', name: 'Confraternização Universal' }]
         };
 
-        let db, auth;
+        // --- SISTEMA DE ARMAZENAMENTO (LOCAL STORAGE) ---
+        function loadData() {
+            const raw = localStorage.getItem(DB_KEY);
+            if (raw) {
+                try {
+                    const parsed = JSON.parse(raw);
+                    window.state.activities = parsed.activities || [];
+                    window.state.crises = parsed.crises || [];
+                    window.state.notifications = parsed.notifications || [];
+                    window.state.monthlyReports = parsed.monthlyReports || {};
+                    // Mescla feriados salvos com padrão se necessário, ou usa salvos
+                    if(parsed.holidays && parsed.holidays.length) window.state.holidays = parsed.holidays;
+                } catch (e) {
+                    console.error("Erro ao carregar dados locais", e);
+                }
+            }
+            renderApp();
+        }
 
-        // --- 1. FUNÇÕES GLOBAIS DE INTERFACE ---
-        // Funções para troca de views e UI
+        function saveData() {
+            const dataToSave = {
+                activities: window.state.activities,
+                crises: window.state.crises,
+                notifications: window.state.notifications,
+                monthlyReports: window.state.monthlyReports,
+                holidays: window.state.holidays
+            };
+            localStorage.setItem(DB_KEY, JSON.stringify(dataToSave));
+            renderApp();
+        }
+
+        // --- FUNÇÕES GLOBAIS DE INTERFACE ---
         window.changeView = (viewName) => {
             window.state.view = viewName;
             renderApp();
@@ -220,9 +240,12 @@
         };
 
         window.handleSave = () => {
-            // Em modo firebase, a "salvamento" é automático. Mostramos um feedback.
-            const status = window.state.mode === 'firebase' ? 'Sincronizado na Nuvem' : 'Local (Offline)';
-            alert(`Status do Sistema: ${status}\n\nAs alterações são salvas automaticamente em tempo real.`); 
+            saveData();
+            // Feedback visual rápido
+            const btn = event.target.closest('button');
+            const originalText = btn.innerHTML;
+            btn.innerHTML = '<i data-lucide="check"></i> Salvo!';
+            setTimeout(() => { btn.innerHTML = originalText; lucide.createIcons(); }, 1500);
         };
         
         window.exportPDF = () => setTimeout(() => window.print(), 100);
@@ -243,92 +266,117 @@
             if(modal) modal.classList.add('hidden');
         };
 
-        // --- 2. GERENCIAMENTO DE DADOS (CRUD UNIFICADO) ---
+        // --- CRUD LOCAL (Simplificado) ---
 
         // Atividades
-        window.addActivity = async () => {
-            const data = {
+        window.addActivity = () => {
+            const newAct = {
+                id: Date.now().toString(),
                 month: window.state.selectedMonth,
                 type: 'Evento Interno', eventName: '', audience: 'Interno', link: '',
                 date: '', time: '', postName: '', postOccurrence: '', postAction: '',
                 satisfaction: '', status: 'Planejado',
                 createdAt: new Date().toISOString()
             };
-            try {
-                await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'activities'), data);
-            } catch (e) { console.error("Erro addActivity:", e); }
+            window.state.activities.push(newAct);
+            saveData();
         };
         
-        window.updateUnifiedActivity = async (id, field, value) => {
-            try {
-                await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'activities', id), { [field]: value });
-            } catch (e) { console.error("Erro updateActivity:", e); }
+        window.updateUnifiedActivity = (id, field, value) => {
+            const item = window.state.activities.find(a => a.id === id);
+            if (item) {
+                item[field] = value;
+                saveData(); // Salva a cada alteração
+            }
         };
         
-        window.requestDeleteActivity = (id) => window.openConfirmModal("Excluir esta ação?", async () => {
-            try {
-                await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'activities', id));
-            } catch (e) { console.error("Erro deleteActivity:", e); }
+        window.requestDeleteActivity = (id) => window.openConfirmModal("Excluir esta ação?", () => {
+            window.state.activities = window.state.activities.filter(a => a.id !== id);
+            saveData();
         });
 
         // Crises
-        window.addCrisis = async () => {
-            const data = {
+        window.addCrisis = () => {
+            const newCrisis = {
+                id: Date.now().toString(),
                 date: new Date().toISOString().split('T')[0],
                 riskLevel: 'Sem relevância crítica', origin: 'Interno', sector: 'Comunicação', responsible: 'Vera Nascimento',
                 correctiveAction: '', risks: '', learning: '', improvement: '',
                 createdAt: new Date().toISOString()
             };
-            await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'crises'), data);
+            window.state.crises.push(newCrisis);
+            saveData();
         };
         
-        window.updateUnifiedCrisis = async (id, field, value) => {
-            await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'crises', id), { [field]: value });
+        window.updateUnifiedCrisis = (id, field, value) => {
+            const item = window.state.crises.find(c => c.id === id);
+            if (item) {
+                item[field] = value;
+                saveData();
+            }
         };
         
-        window.requestDeleteCrisis = (id) => window.openConfirmModal("Excluir este registro de risco?", async () => {
-            await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'crises', id));
+        window.requestDeleteCrisis = (id) => window.openConfirmModal("Excluir este registro?", () => {
+            window.state.crises = window.state.crises.filter(c => c.id !== id);
+            saveData();
         });
 
         // Notificações
-        window.addNotification = async () => {
+        window.addNotification = () => {
             const input = document.getElementById('new-notification');
             if(input && input.value.trim()) {
-                const data = { text: input.value, timestamp: new Date().toISOString() };
-                await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'notifications'), data);
+                window.state.notifications.unshift({
+                    id: Date.now().toString(),
+                    text: input.value, 
+                    timestamp: new Date().toISOString()
+                });
+                saveData();
                 input.value = '';
             }
         };
         
-        window.deleteNotification = async (id) => {
-            await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'notifications', id));
+        window.deleteNotification = (id) => {
+            window.state.notifications = window.state.notifications.filter(n => n.id !== id);
+            saveData();
         };
 
-        // Feriados (Unificados)
-        window.addHoliday = async () => {
+        // Feriados
+        window.addHoliday = () => {
             const dayInput = document.getElementById('holiday-day');
             const nameInput = document.getElementById('holiday-name');
             if (dayInput && nameInput && dayInput.value && nameInput.value) {
-                const data = { month: window.state.selectedMonth, day: dayInput.value, name: nameInput.value };
-                await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'holidays'), data);
+                window.state.holidays.push({
+                    id: Date.now().toString(),
+                    month: window.state.selectedMonth,
+                    day: dayInput.value,
+                    name: nameInput.value
+                });
+                saveData();
             }
         };
         
-        window.removeHoliday = (id) => window.openConfirmModal("Apagar data?", async () => {
-            await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'holidays', id));
+        window.removeHoliday = (id) => window.openConfirmModal("Apagar data?", () => {
+            window.state.holidays = window.state.holidays.filter(h => h.id !== id);
+            saveData();
         });
 
-        // Relatórios (Unificados)
-        window.updateUnifiedReport = async (monthId, field, value) => {
-            // Usa setDoc com merge para criar ou atualizar
-            await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'reports', monthId.toString()), { [field]: value }, { merge: true });
+        // Relatórios
+        window.updateUnifiedReport = (monthId, field, value) => {
+            if (!window.state.monthlyReports[monthId]) {
+                window.state.monthlyReports[monthId] = {};
+            }
+            window.state.monthlyReports[monthId][field] = value;
+            saveData();
         };
         
-        window.requestClearReport = () => window.openConfirmModal("Limpar relatório deste mês?", async () => {
-            await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'reports', window.state.selectedMonth.toString()), { explanation: '', highlights: '', suggestions: '' });
+        window.requestClearReport = () => window.openConfirmModal("Limpar relatório?", () => {
+            if (window.state.monthlyReports[window.state.selectedMonth]) {
+                window.state.monthlyReports[window.state.selectedMonth] = { explanation: '', highlights: '', suggestions: '' };
+                saveData();
+            }
         });
 
-        // Funções de Geração Automática
+        // Funções Auto
         window.generateAutoText = () => {
             const monthActs = window.state.activities.filter(a => a.month === window.state.selectedMonth);
             const total = monthActs.length;
@@ -346,7 +394,7 @@
             window.updateUnifiedReport(window.state.selectedMonth, 'highlights', text);
         };
 
-        // --- 3. RENDERIZAÇÃO E HTML ---
+        // --- RENDERIZAÇÃO E HTML ---
 
         function renderApp() {
             const content = document.getElementById('app-content');
@@ -361,7 +409,6 @@
                 }
             });
 
-            // Seletor de Meses (apenas para views que precisam)
             let monthSelectorHTML = '';
             if (window.state.view === 'month' || window.state.view === 'reports') {
                 monthSelectorHTML = `
@@ -393,7 +440,7 @@
             attachInputListeners();
         }
 
-        // --- TEMPLATES HTML ---
+        // --- TEMPLATES ---
         
         function getDashboardHTML() {
             const activities = window.state.activities || [];
@@ -492,77 +539,15 @@
             });
         }
 
-        // --- 4. INICIALIZAÇÃO E FIREBASE ---
-        async function initSystem() {
+        // --- INICIALIZAÇÃO ---
+        function initSystem() {
             const dateEl = document.getElementById('print-date');
             if(dateEl) dateEl.innerText = new Date().toLocaleDateString();
-
-            const app = initializeApp(firebaseConfig);
-            auth = getAuth(app);
-            db = getFirestore(app);
-
-            try {
-                // Autenticação Unificada
-                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-                    await signInWithCustomToken(auth, __initial_auth_token);
-                } else {
-                    await signInAnonymously(auth);
-                }
-
-                onAuthStateChanged(auth, (user) => {
-                    if (user) {
-                        window.state.mode = 'firebase';
-                        document.getElementById('connection-status').innerText = 'Online (Sincronizado)';
-                        setupRealtimeListeners();
-                    } else {
-                         document.getElementById('connection-status').innerText = 'Desconectado';
-                    }
-                });
-
-            } catch (error) {
-                console.error("Erro de conexão:", error);
-                document.getElementById('connection-status').innerText = 'Erro na Conexão';
-            }
-        }
-
-        function setupRealtimeListeners() {
-            // Listeners Unificados - Atualizam o estado global e re-renderizam
             
-            // 1. Atividades
-            onSnapshot(collection(db, 'artifacts', appId, 'public', 'data', 'activities'), (s) => { 
-                window.state.activities = s.docs.map(d => ({ id: d.id, ...d.data() })); 
-                renderApp(); 
-            });
-
-            // 2. Crises
-            onSnapshot(collection(db, 'artifacts', appId, 'public', 'data', 'crises'), (s) => { 
-                window.state.crises = s.docs.map(d => ({ id: d.id, ...d.data() })); 
-                renderApp(); 
-            });
-
-            // 3. Notificações
-            onSnapshot(collection(db, 'artifacts', appId, 'public', 'data', 'notifications'), (s) => { 
-                window.state.notifications = s.docs.map(d => ({ id: d.id, ...d.data() })).sort((a,b)=>new Date(b.timestamp)-new Date(a.timestamp)); 
-                renderApp(); 
-            });
-
-            // 4. Feriados
-            onSnapshot(collection(db, 'artifacts', appId, 'public', 'data', 'holidays'), (s) => { 
-                const h = s.docs.map(d => ({ id: d.id, ...d.data() })); 
-                if(h.length) window.state.holidays = h; 
-                renderApp(); 
-            });
-
-            // 5. Relatórios
-            onSnapshot(collection(db, 'artifacts', appId, 'public', 'data', 'reports'), (s) => { 
-                const r = {}; 
-                s.docs.forEach(d => r[d.id] = d.data()); 
-                window.state.monthlyReports = r; 
-                renderApp(); 
-            });
+            // Carrega dados locais
+            loadData();
         }
 
-        // Iniciar Sistema
         initSystem();
 
     </script>
